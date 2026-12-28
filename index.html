@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atualizar o ChrisTech Radares</title>
+<!-- Gravador oficial da Espressif. O navegador recusa o arquivo se ele for diferente deste. -->
+<script type="importmap">
+{
+  "imports": {"esptool": "https://cdn.jsdelivr.net/npm/@espressif/esptool-js@0.8.3/bundle.js"},
+  "integrity": {"https://cdn.jsdelivr.net/npm/@espressif/esptool-js@0.8.3/bundle.js": "sha384-CDPc3SKafWrMf5kGWmV3ZnnPGYKFgxpJJJGJSSehdrb7LrNtV27rFL/HFcARNCMx"}
+}
+</script>
+<style>
+*{box-sizing:border-box}
+body{font:17px/1.45 system-ui,sans-serif;color:#16202b;background:#eef1f3;max-width:560px;margin:0 auto;padding:32px 16px 48px}
+h1{font-size:24px;margin:0 0 20px}
+p{margin:0 0 12px}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 16px}
+dl>div{background:#fff;border-radius:10px;padding:12px 14px}
+dt{font-size:14px;color:#55626e}
+dd{margin:4px 0 0;font-weight:600;font-variant-numeric:tabular-nums}
+dd small{display:block;font-weight:400;color:#55626e}
+#aviso{background:#fff;border-radius:10px;padding:12px 14px;margin:0 0 16px}
+#aviso.bom{background:#d9f5e3}
+#aviso.ruim{background:#fde2e1}
+button{font:inherit;font-weight:600;width:100%;min-height:52px;padding:0 16px;border-radius:8px;border:1px solid #0b7a3b;background:#0b7a3b;color:#fff;cursor:pointer}
+button:disabled{background:#8a97a3;border-color:#8a97a3;cursor:default}
+button:focus-visible{outline:3px solid #1b7cff;outline-offset:2px}
+progress{width:100%;height:14px;margin:0 0 16px;accent-color:#0b7a3b}
+details{margin-top:28px;color:#55626e;font-size:15px}
+details p{margin:8px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;background:#fff;border-radius:8px;padding:10px;max-height:220px;overflow:auto}
+footer{margin-top:32px;color:#55626e;font-size:13px}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<h1>Atualizar o ChrisTech Radares</h1>
+<dl>
+  <div><dt>No aparelho</dt><dd id="instalada">Ainda não conectado</dd></div>
+  <div><dt>Versão nova</dt><dd id="nova">Carregando</dd></div>
+</dl>
+<p id="aviso" role="status">Ligue o aparelho no computador pelo cabo USB e clique em Conectar.</p>
+<progress id="barra" max="100" value="0" aria-label="Andamento da gravação" hidden></progress>
+<button id="botao" disabled>Conectar</button>
+<details>
+  <summary>Não aparece nenhum aparelho?</summary>
+  <p>Use um cabo USB de dados: alguns cabos só carregam. Ligue na entrada USB que fica aberta na caixa.</p>
+  <p>Feche a Arduino IDE e outros programas que estejam usando o aparelho.</p>
+  <p>O Windows costuma instalar o driver sozinho, em alguns minutos, na primeira vez. O nome dele é CH343.</p>
+</details>
+<details>
+  <summary>Detalhes técnicos</summary>
+  <pre id="registro"></pre>
+</details>
+<footer>Radares: projeto Pardal e MapaRadar. Mapa: © colaboradores do OpenStreetMap (ODbL). A sinalização da via sempre prevalece.</footer>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const espera = ms => new Promise(r => setTimeout(r, ms));
+const anotar = t => { $("registro").textContent += t + "\n"; };
+const dia = n => { const t = String(n); return `${t.slice(6)}/${t.slice(4, 6)}/${t.slice(0, 4)}`; };
+
+class Falha extends Error {}  // mensagem escrita para quem esta usando
+
+let versao, porta, gravando = false;
+let gravar = [];  // partes de versao.json que vao para o aparelho
+
+function avisar(texto, tipo = "") {
+  $("aviso").textContent = texto;
+  $("aviso").className = tipo;
+}
+
+function mostrar(id, v) {
+  $(id).textContent = "";
+  const linha = (t, tag) => $(id).append(Object.assign(document.createElement(tag), {textContent: t}));
+  linha(`Firmware ${v.programa || "sem número"}`, "div");
+  linha(`Radares de ${dia(v.base)}`, "div");
+  linha(`${v.registros.toLocaleString("pt-BR")} registros`, "small");
+}
+
+// "1.10" e mais novo que "1.9". Os primeiros aparelhos nao informam o numero: valem 0.
+const numero = p => (p || "0.0").split(".").reduce((s, n) => s * 1000 + +n, 0);
+const SEPARADO = numero("1.1");  // antes desta versao, os radares iam dentro do programa: precisa gravar tudo
+
+// Reinicia o aparelho e le o que ele escreve ao ligar. null = nao respondeu como deveria.
+async function lerInstalado() {
+  await porta.open({baudRate: 115200});
+  let texto = "", leitor;
+  try {
+    await porta.setSignals({dataTerminalReady: false, requestToSend: true});
+    await espera(150);
+    await porta.setSignals({dataTerminalReady: false, requestToSend: false});
+    leitor = porta.readable.getReader();
+    const fim = setTimeout(() => leitor.cancel().catch(() => {}), 6000);
+    const letras = new TextDecoder();
+    for (;;) {
+      const {value, done} = await leitor.read();
+      if (done) break;
+      texto += letras.decode(value, {stream: true});
+      const m = texto.match(/Base (\d{8}) com (\d+) registros/);
+      if (m) return {programa: texto.match(/Programa (\d+\.\d+)/)?.[1], base: +m[1], registros: +m[2]};
+    }
+    return null;
+  } finally {
+    anotar(texto.trim());
+    if (leitor) { await leitor.cancel().catch(() => {}); leitor.releaseLock(); }
+    await porta.close();
+  }
+}
+
+async function baixar(parte) {
+  const r = await fetch(`arquivos/${parte.arquivo}`, {cache: "no-store"});
+  if (!r.ok) throw new Falha(`Não consegui baixar ${parte.arquivo}.`);
+  const dados = new Uint8Array(await r.arrayBuffer());
+  const soma = [...new Uint8Array(await crypto.subtle.digest("SHA-256", dados))].map(b => b.toString(16).padStart(2, "0")).join("");
+  if (dados.length !== parte.tamanho || soma !== parte.sha256) throw new Falha(`O arquivo ${parte.arquivo} veio com defeito. Recarregue a página.`);
+  return {data: dados, address: parte.endereco};
+}
+
+async function conectar() {
+  try {
+    // So os conversores USB usados nestas placas
+    porta = await navigator.serial.requestPort({filters: [{usbVendorId: 0x1A86}, {usbVendorId: 0x303A}]});
+  } catch (e) {
+    if (e.name === "NotFoundError") return avisar("Nenhum aparelho escolhido. Clique em Conectar e escolha o que aparecer na lista.");
+    throw e;
+  }
+  avisar("Lendo a versão do aparelho.");
+  const tem = await lerInstalado();
+  if (tem) mostrar("instalada", tem);
+  else $("instalada").textContent = "Não identificada";
+  const novo = tem && numero(versao.programa) > numero(tem.programa), novos = tem && versao.base > tem.base;
+  const volta = tem && (numero(versao.programa) < numero(tem.programa) || versao.base < tem.base);
+  if (!tem) avisar("Conectado, mas o aparelho não informou a versão. Você pode gravar mesmo assim.");
+  else if (volta) avisar("O aparelho tem uma versão mais nova que a desta página. Não precisa atualizar.");
+  else if (novo && novos) avisar("Há firmware e radares mais novos. Clique em Atualizar.");
+  else if (novo) avisar("Há um firmware mais novo. Clique em Atualizar.");
+  else if (novos) avisar("Há radares mais novos. Clique em Atualizar.");
+  else avisar("O aparelho já está atualizado. Só grave de novo se ele estiver com problema.", "bom");
+  const atualiza = !tem || !volta && (novo || novos);
+  // So o que mudou. Sem versao conhecida, ou para gravar de novo, vai tudo.
+  gravar = versao.partes.filter(p => !tem || !atualiza || numero(tem.programa) < SEPARADO || (p.de === "programa" ? novo : novos));
+  $("botao").textContent = atualiza ? "Atualizar" : "Gravar de novo";
+  $("botao").onclick = () => executar(atualizar);
+}
+
+async function atualizar() {
+  const {ESPLoader, Transport} = await import("esptool");
+  avisar("Baixando os arquivos.");
+  const partes = await Promise.all(gravar.map(baixar));
+  const total = partes.reduce((s, p) => s + p.data.length, 0);
+  const antes = partes.map((_, i) => partes.slice(0, i).reduce((s, p) => s + p.data.length, 0));
+
+  gravando = true;
+  $("barra").hidden = false;
+  $("barra").value = 0;
+  avisar("Preparando o aparelho. Não tire o cabo.");
+  const via = new Transport(porta);
+  try {
+    const gravador = new ESPLoader({transport: via, baudrate: 921600,
+      terminal: {clean() {}, writeLine: anotar, write: anotar}});
+    const chip = await gravador.main();
+    if (!chip.startsWith(versao.chip)) throw new Falha(`Este aparelho não é o ChrisTech Radares (é um ${chip}). Nada foi gravado.`);
+    const memoria = await gravador.detectFlashSize();
+    if (memoria !== versao.memoria) throw new Falha(`A memória deste aparelho é diferente (${memoria}). Nada foi gravado.`);
+    await gravador.writeFlash({
+      fileArray: partes, flashMode: "keep", flashFreq: "keep", flashSize: "keep", eraseAll: false, compress: true,
+      reportProgress(i, feito, tamanho) {
+        const p = Math.min(100, Math.floor((antes[i] + partes[i].data.length * feito / tamanho) / total * 100));
+        $("barra").value = p;
+        avisar(`Gravando: ${p}%. Não tire o cabo.`);
+      },
+    });
+    await gravador.after("hard_reset");
+  } finally {
+    await via.disconnect().catch(() => {});
+    gravando = false;
+  }
+
+  avisar("Conferindo se o aparelho ligou certo.");
+  const tem = await lerInstalado();
+  $("barra").hidden = true;
+  if (!tem || tem.base !== versao.base || tem.programa !== versao.programa) throw new Falha("Gravou, mas o aparelho não confirmou a versão. Tire e ponha o cabo e tente de novo.");
+  mostrar("instalada", tem);
+  avisar("Pronto! O aparelho está atualizado. Já pode tirar o cabo.", "bom");
+  $("botao").textContent = "Gravar de novo";
+  gravar = versao.partes;
+}
+
+async function executar(acao) {
+  $("botao").disabled = true;
+  const gravava = () => $("barra").hidden === false;
+  try {
+    await acao();
+  } catch (e) {
+    anotar(`${e.name}: ${e.message}`);
+    avisar(e instanceof Falha ? e.message
+      : e.name === "InvalidStateError" || (e.name === "NetworkError" && !gravava())
+      ? "Não consegui abrir o aparelho. Feche outros programas que usam a USB, tire e ponha o cabo e tente de novo."
+      : gravava() ? "A gravação parou no meio. O aparelho não estragou: confira o cabo e grave de novo."
+      : "Algo deu errado. Tire e ponha o cabo e tente de novo.", "ruim");
+    $("barra").hidden = true;
+    $("botao").textContent = "Conectar";
+    $("botao").onclick = () => executar(conectar);
+  } finally {
+    $("botao").disabled = false;
+  }
+}
+
+addEventListener("beforeunload", e => { if (gravando) e.preventDefault(); });
+
+if (!("serial" in navigator)) {
+  $("nova").textContent = "-";
+  avisar("Este navegador não grava pela USB. Abra esta página no Chrome ou no Edge, em um computador.", "ruim");
+} else {
+  try {
+    const r = await fetch("arquivos/versao.json", {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    versao = await r.json();
+    if (versao.formato !== 2) throw new Error("formato");
+    mostrar("nova", versao);
+    $("botao").onclick = () => executar(conectar);
+    $("botao").disabled = false;
+  } catch (e) {
+    anotar(String(e));
+    $("nova").textContent = "Não encontrada";
+    avisar("Não consegui carregar a versão nova. Recarregue a página.", "ruim");
+  }
+}
+</script>
+</body>
+</html>
