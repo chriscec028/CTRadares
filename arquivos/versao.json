@@ -3,8 +3,8 @@
   "chip": "ESP32-S3",
   "memoria": "16MB",
   "montagem": "placa 5x7",
-  "programa": "1.4",
-  "base": 20261229,
+  "programa": "1.5",
+  "base": 20261230,
   "registros": 28053,
   "partes": [
     {
@@ -32,15 +32,15 @@
       "arquivo": "programa.bin",
       "de": "programa",
       "endereco": 65536,
-      "tamanho": 1209616,
-      "sha256": "a0679eeb69be09a0209e4d0cbd0ce4d2a9df531ba2ab895794d95f309b44f5e3"
+      "tamanho": 1211072,
+      "sha256": "c2fc1abdc2914a687b1562ca2560185c206f8bcd202492855f0a7f352e3392f6"
     },
     {
       "arquivo": "radares.bin",
       "de": "radares",
       "endereco": 6356992,
       "tamanho": 1697836,
-      "sha256": "393003c700fcd6c99909ee4b8876c182f9315ce655f81025ecdf54c7d2cde9f2"
+      "sha256": "d185c1dfeb555b69c4d3e3fd86bcbd0117d6c281c757e1bd6055e2bf384909f9"
     },
     {
       "arquivo": "limpa.bin",
